@@ -179,5 +179,61 @@ class ExtractTokens(unittest.TestCase):
         self.assertEqual(js.extract_tokens(hdr + "." + pay + ".AAAA"), [])
 
 
+class Part0Fixes(unittest.TestCase):
+    """Regression tests for the Part 0 correctness fixes (a-d)."""
+
+    def test_a_issue_detail_escapes_html(self):
+        # (a) A claim name carrying an <img> tag must appear escaped, not raw,
+        # in the HTML Burp renders for the issue.
+        key = '<img src=x onerror=alert(1)>password'
+        f = js.assess({"alg": "RS256"},
+                      {"exp": int(time.time()) + 3600, key: "v"})
+        self.assertIn("Sensitive-looking claim", notes(f))  # the key was flagged
+        detail = js.JwtIssue(None, "http://target/", "tok", f).getIssueDetail()
+        self.assertNotIn("<img src=x", detail)          # raw tag must not survive
+        self.assertIn("&lt;img src=x", detail)           # escaped form present
+
+    def test_a_issue_detail_escapes_token(self):
+        # The token itself is attacker-influenced and must be escaped too.
+        detail = js.JwtIssue(None, "http://target/", 'a<b>"c',
+                             [("High", u"x")]).getIssueDetail()
+        self.assertNotIn('a<b>"c', detail)
+        self.assertIn("a&lt;b&gt;&quot;c", detail)
+
+    def test_b_non_ascii_claim_key_no_crash(self):
+        # (b) Non-ASCII claim keys must not raise (the Jython bytestr % unicode
+        # crash) and must not suppress the other findings. CPython 3 can't
+        # reproduce the Jython crash, so this asserts the unicode-formatting code
+        # path runs with a non-ASCII arg and the finding is still produced.
+        payload = {"exp": int(time.time()) + 3600,
+                   u"na\u00efve_ssn": "x",       # non-ASCII key containing 'ssn'
+                   u"caf\u00e9": "y"}            # non-ASCII key, not sensitive
+        f = js.assess({"alg": "RS256"}, payload)          # must not raise
+        self.assertIn("Asymmetric", notes(f))             # other finding survives
+        self.assertIn("Sensitive-looking claim", notes(f))
+        self.assertIn(u"na\u00efve_ssn", notes(f))        # unicode key formatted in
+
+    def test_c_undecodable_payload_raises_no_issue(self):
+        # (c) A token with an undecodable payload segment is "not a JWT": it must
+        # not be coerced to an empty object and assessed as alg-less.
+        tok = "eyJhbGciOiJub25lIn0.AAAAA.AAAA"
+        self.assertEqual(js.parse_jwt(tok), (None, None, None))
+        self.assertEqual(js.extract_tokens(tok), [])
+
+    def test_c_two_segment_value_rejected(self):
+        # Exactly three segments are required.
+        hdr = base64.urlsafe_b64encode(b'{"alg":"none"}').decode("ascii").rstrip("=")
+        pay = base64.urlsafe_b64encode(b'{}').decode("ascii").rstrip("=")
+        self.assertEqual(js.parse_jwt(hdr + "." + pay), (None, None, None))
+
+    def test_d_sensitive_claim_in_list(self):
+        # (d) A sensitive key nested inside a list must be found.
+        f = js.assess({"alg": "RS256"},
+                      {"exp": int(time.time()) + 3600,
+                       "users": [{"ssn": "000-00-0000"}]})
+        self.assertIn("Sensitive-looking claim", notes(f))
+        self.assertIn("ssn", notes(f))
+
+
 if __name__ == "__main__":
     unittest.main()
