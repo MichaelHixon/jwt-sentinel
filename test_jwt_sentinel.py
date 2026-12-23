@@ -254,6 +254,16 @@ class ReviewFindings(unittest.TestCase):
         tok = make_token({"alg": "none"}, {"sub": "1"})
         self.assertNotIn(tok, js.extract_tokens(tok + ".extra"))
 
+    def test_jwt_ending_a_sentence_is_still_found(self):
+        # A valid token followed by a period must not be dropped.
+        tok = make_token({"alg": "none"}, {"sub": "1"})
+        self.assertEqual(js.extract_tokens("Your token is " + tok + "."), [tok])
+
+    def test_jwt_as_suffix_of_longer_dotted_value_is_not_found(self):
+        # eyJ starting mid dotted-run (preceded by a dot) is not a token start.
+        tok = make_token({"alg": "none"}, {"sub": "1"})
+        self.assertEqual(js.extract_tokens("prefix." + tok), [])
+
 
 if __name__ == "__main__":
     unittest.main()

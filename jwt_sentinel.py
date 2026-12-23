@@ -34,10 +34,11 @@ from javax.swing import JMenuItem
 from java.util import ArrayList
 
 # header.payload.signature, header segment starts with eyJ (base64url of '{"')
-# The trailing (?![A-Za-z0-9_.-]) makes the match maximal: a 4-segment value
-# such as a.b.c.d must not match through its first three segments, or parse_jwt
-# would be handed a truncated prefix it cannot reject.
-JWT_RE = re.compile(r'eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_.-])')
+# Grab a whole dotted run that begins at a boundary (so eyJ mid-run, e.g.
+# word.eyJ..., is not a token start). extract_tokens strips a trailing dot
+# and lets parse_jwt reject anything that is not exactly three segments, so a
+# 4-segment value like a.b.c.d is dropped while a JWT ending a sentence is not.
+JWT_RE = re.compile(r'(?<![A-Za-z0-9_.\-])eyJ[A-Za-z0-9_.\-]+')
 WEAK_ALGS = ("none",)
 
 # Jython is Python 2.7 (text type is `unicode`); the offline tests run on
@@ -187,8 +188,9 @@ def extract_tokens(blob):
     """Return unique JWT strings found in a request/response string."""
     seen = []
     for m in JWT_RE.findall(blob or ""):
-        if m not in seen and parse_jwt(m)[0] is not None:
-            seen.append(m)
+        cand = m.rstrip(".")  # drop a trailing sentence period the run swept in
+        if cand not in seen and parse_jwt(cand)[0] is not None:
+            seen.append(cand)
     return seen
 
 
