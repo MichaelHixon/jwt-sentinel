@@ -34,14 +34,17 @@ from javax.swing import JMenuItem
 from java.util import ArrayList
 
 # header.payload.signature, header segment starts with eyJ (base64url of '{"')
-JWT_RE = re.compile(r'eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*')
+# The trailing (?![A-Za-z0-9_.-]) makes the match maximal: a 4-segment value
+# such as a.b.c.d must not match through its first three segments, or parse_jwt
+# would be handed a truncated prefix it cannot reject.
+JWT_RE = re.compile(r'eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_.-])')
 WEAK_ALGS = ("none",)
 
 # Jython is Python 2.7 (text type is `unicode`); the offline tests run on
 # CPython 3 (text type is `str`). Bind the text type once so the helpers below
 # work unchanged under both.
 try:
-    _text_type = unicode  # noqa: F821  (defined under Jython / Python 2)
+    _text_type = unicode  # noqa: F821  reason: `unicode` is undefined on Python 3; this branch runs only under Jython / Python 2, where it is a builtin.
 except NameError:
     _text_type = str
 
@@ -117,7 +120,9 @@ def assess(header, payload):
     non-ASCII bytes behind that crash).
     """
     findings = []
-    alg = str(header.get("alg", "")).lower()
+    # _text_type, not str(): a non-ASCII alg value must not raise under Jython,
+    # or the per-token handler would discard every finding for this token.
+    alg = _text_type(header.get("alg", "")).lower()
 
     if alg in WEAK_ALGS:
         findings.append(("High", u"alg=none: signature may not be verified (forgeable token)."))

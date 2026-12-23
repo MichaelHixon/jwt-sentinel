@@ -235,5 +235,25 @@ class Part0Fixes(unittest.TestCase):
         self.assertIn("ssn", notes(f))
 
 
+class ReviewFindings(unittest.TestCase):
+    """Regression tests for the three code-review findings on the Part 0 commit."""
+
+    def test_non_ascii_alg_does_not_raise(self):
+        # A non-ASCII alg value must not raise (it would, via str() under Jython),
+        # and the other findings for the token must still come through.
+        f = js.assess({"alg": u"caf\u00e9"}, {"exp": int(time.time()) - 3600})
+        self.assertIn("past its exp", notes(f))  # survived; nothing was discarded
+
+    def test_four_segment_value_is_not_extracted(self):
+        # A four-segment value must not match through its first three segments.
+        tok = make_token({"alg": "none"}, {"sub": "1"})  # header.payload.AAAA
+        self.assertEqual(js.extract_tokens(tok + ".extra"), [])
+
+    def test_four_segment_value_yields_no_issue_prefix(self):
+        # And the truncated prefix must not be assessed as alg:none.
+        tok = make_token({"alg": "none"}, {"sub": "1"})
+        self.assertNotIn(tok, js.extract_tokens(tok + ".extra"))
+
+
 if __name__ == "__main__":
     unittest.main()
