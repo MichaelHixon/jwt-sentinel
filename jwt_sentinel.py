@@ -35,10 +35,15 @@ from java.util import ArrayList
 
 # header.payload.signature, header segment starts with eyJ (base64url of '{"')
 # Grab a whole dotted run that begins at a boundary (so eyJ mid-run, e.g.
-# word.eyJ..., is not a token start). extract_tokens strips a trailing dot
-# (unless it closes an unsigned header.payload. token) and lets parse_jwt reject anything that is not exactly three segments, so a
-# 4-segment value like a.b.c.d is dropped while a JWT ending a sentence is not.
-JWT_RE = re.compile(r'(?<![A-Za-z0-9_.\-])eyJ[A-Za-z0-9_.\-]+')
+# word.eyJ..., is not a token start). find_tokens strips a trailing dot, unless
+# it closes an unsigned header.payload. token, and lets parse_jwt reject anything
+# that is not exactly three segments, so a 4-segment value like a.b.c.d is
+# dropped while a JWT ending a sentence is not.
+# A percent-escape (%20, %22) or a JSON escape (\n, \u0022) also ends whatever came
+# before it, although its last character looks like part of a run.
+JWT_RE = re.compile(r'(?:(?<![A-Za-z0-9_.\-])|(?<=%[0-9A-Fa-f]{2})'
+                    r'|(?<=\\[bfnrt])|(?<=\\u[0-9A-Fa-f]{4}))'
+                    r'eyJ[A-Za-z0-9_.\-]+')
 WEAK_ALGS = ("none",)
 
 # Jython is Python 2.7 (text type is `unicode`); the offline tests run on
@@ -123,7 +128,9 @@ def assess(header, payload):
     findings = []
     # _text_type, not str(): a non-ASCII alg value must not raise under Jython,
     # or the per-token handler would discard every finding for this token.
-    alg = _text_type(header.get("alg", "")).lower()
+    # A null alg is a missing one, not the string "none".
+    alg = header.get("alg")
+    alg = u"" if alg is None else _text_type(alg).lower()
 
     if alg in WEAK_ALGS:
         findings.append(("High", u"alg=none: signature may not be verified (forgeable token)."))
@@ -184,17 +191,27 @@ def assess(header, payload):
     return findings
 
 
-def extract_tokens(blob):
-    """Return unique JWT strings found in a request/response string."""
-    seen = []
-    for m in JWT_RE.findall(blob or ""):
+def find_tokens(blob):
+    """Return (offset, token) for every JWT in a request/response string."""
+    found = []
+    for match in JWT_RE.finditer(blob or ""):
+        m = match.group(0)
         cand = m.rstrip(".")  # drop a trailing sentence period the run swept in
         if cand.count(".") == 1 and cand != m:
             # Two segments and a dot is an unsigned token (header.payload.):
             # the last dot marks its empty signature, so put it back.
             cand += "."
-        if cand not in seen and parse_jwt(cand)[0] is not None:
-            seen.append(cand)
+        if parse_jwt(cand)[0] is not None:
+            found.append((match.start(), cand))
+    return found
+
+
+def extract_tokens(blob):
+    """Return unique JWT strings found in a request/response string."""
+    seen = []
+    for _, token in find_tokens(blob):
+        if token not in seen:
+            seen.append(token)
     return seen
 
 
@@ -253,7 +270,9 @@ class BurpExtender(IBurpExtender, IScannerCheck, IContextMenuFactory):
         try:
             req = self._helpers.bytesToString(base_rr.getRequest())
             resp = base_rr.getResponse()
-            blob = req + (self._helpers.bytesToString(resp) if resp else "")
+            # The newline keeps a token that ends the request body from running
+            # into the "HTTP" that starts the response.
+            blob = req + "\n" + (self._helpers.bytesToString(resp) if resp else "")
             url = self._helpers.analyzeRequest(base_rr).getUrl()
             tokens = extract_tokens(blob)
         except Exception as e:
@@ -289,17 +308,17 @@ class BurpExtender(IBurpExtender, IScannerCheck, IContextMenuFactory):
             return None
         req_bytes = msgs[0].getRequest()
         req_str = self._helpers.bytesToString(req_bytes)
-        tokens = extract_tokens(req_str)
+        tokens = find_tokens(req_str)
         if not tokens:
             return None
 
         menu = ArrayList()
-        token = tokens[0]
+        start, token = tokens[0]
 
         def send_variant(new_token, tab):
-            # Replace only the FIRST occurrence: forged variants share the token's
-            # header/payload prefix, so a global replace could rewrite the wrong span.
-            new_req = req_str.replace(token, new_token, 1)
+            # Replace at the offset where the token was found: its text can also
+            # appear inside another value, so a search could edit the wrong one.
+            new_req = req_str[:start] + new_token + req_str[start + len(token):]
             svc = msgs[0].getHttpService()
             self._cb.sendToRepeater(svc.getHost(), svc.getPort(),
                                     svc.getProtocol() == "https",

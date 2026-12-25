@@ -281,5 +281,80 @@ class ReviewFindings(unittest.TestCase):
         self.assertEqual(js.extract_tokens("prefix." + tok), [])
 
 
+class FakeHelpers(object):
+    """Stand-in for Burp's helpers: messages are already plain strings."""
+    def bytesToString(self, b): return b
+    def stringToBytes(self, s): return s
+    def analyzeRequest(self, rr): return self
+    def getUrl(self): return "http://target/"
+
+
+class FakeMessage(object):
+    def __init__(self, req, resp=None):
+        self._req, self._resp = req, resp
+
+    def getRequest(self): return self._req
+    def getResponse(self): return self._resp
+    def getHttpService(self): return self
+    def getHost(self): return "target"
+    def getPort(self): return 443
+    def getProtocol(self): return "https"
+
+
+class TokensInTraffic(unittest.TestCase):
+    """Tokens as they really sit in requests: encoded, escaped, end of body."""
+
+    def setUp(self):
+        self.signed = make_token({"alg": "none"}, {"sub": "1"})
+        self.unsigned = self.signed[:-len("AAAA")]
+        self.sent = []
+        self.ext = js.BurpExtender()
+        self.ext._helpers = FakeHelpers()
+        self.ext._cb = self
+        self._saved = js.JMenuItem, js.ArrayList
+        js.JMenuItem = lambda label, actionPerformed: actionPerformed
+
+        class Menu(list):
+            add = list.append
+        js.ArrayList = Menu
+
+    def tearDown(self):
+        js.JMenuItem, js.ArrayList = self._saved
+
+    def sendToRepeater(self, host, port, https, req, tab):
+        self.sent.append(req)
+
+    def getSelectedMessages(self):
+        return [self._msg]
+
+    def forge_none(self, req):
+        self._msg = FakeMessage(req)
+        self.ext.createMenuItems(self)[0](None)
+        return self.sent[-1]
+
+    def test_token_after_an_escape_is_found(self):
+        for tok in (self.signed, self.unsigned):
+            for before, after in (("auth=Bearer%20", "&x=1"), ("c=%22", "%22"),
+                                  ("u=t%3D", ""), ("{\"m\":\"a\\n", "\"}"),
+                                  ("\\u0022", "\\u0022")):
+                self.assertEqual(js.extract_tokens(before + tok + after), [tok])
+
+    def test_token_at_end_of_body_does_not_absorb_the_response(self):
+        for tok in (self.signed, self.unsigned):
+            issues = self.ext.doPassiveScan(
+                FakeMessage("POST / HTTP/1.1\r\n\r\ntoken=" + tok, "HTTP/1.1 200 OK\r\n"))
+            self.assertEqual([i._token for i in issues], [tok])
+
+    def test_forge_edits_the_token_it_found(self):
+        # The rejected four-segment value starts with the same text as the token.
+        decoy = "a=" + self.signed + ".x; "
+        out = self.forge_none(decoy + "b=" + self.unsigned)
+        self.assertTrue(out.startswith(decoy + "b="))
+        self.assertNotEqual(out, decoy + "b=" + self.unsigned)
+
+    def test_null_alg_is_not_alg_none(self):
+        self.assertNotIn("alg=none", notes(js.assess({"alg": None}, {})))
+
+
 if __name__ == "__main__":
     unittest.main()
