@@ -36,7 +36,7 @@ from java.util import ArrayList
 # header.payload.signature, header segment starts with eyJ (base64url of '{"')
 # Grab a whole dotted run that begins at a boundary (so eyJ mid-run, e.g.
 # word.eyJ..., is not a token start). extract_tokens strips a trailing dot
-# and lets parse_jwt reject anything that is not exactly three segments, so a
+# (unless it closes an unsigned header.payload. token) and lets parse_jwt reject anything that is not exactly three segments, so a
 # 4-segment value like a.b.c.d is dropped while a JWT ending a sentence is not.
 JWT_RE = re.compile(r'(?<![A-Za-z0-9_.\-])eyJ[A-Za-z0-9_.\-]+')
 WEAK_ALGS = ("none",)
@@ -189,6 +189,10 @@ def extract_tokens(blob):
     seen = []
     for m in JWT_RE.findall(blob or ""):
         cand = m.rstrip(".")  # drop a trailing sentence period the run swept in
+        if cand.count(".") == 1 and cand != m:
+            # Two segments and a dot is an unsigned token (header.payload.):
+            # the last dot marks its empty signature, so put it back.
+            cand += "."
         if cand not in seen and parse_jwt(cand)[0] is not None:
             seen.append(cand)
     return seen

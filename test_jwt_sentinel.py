@@ -259,6 +259,22 @@ class ReviewFindings(unittest.TestCase):
         tok = make_token({"alg": "none"}, {"sub": "1"})
         self.assertEqual(js.extract_tokens("Your token is " + tok + "."), [tok])
 
+    def test_unsigned_token_with_empty_signature_is_found(self):
+        # RFC 7519 unsecured form: header.payload. with nothing after the last
+        # dot. That dot is part of the token, not the end of a sentence.
+        tok = make_token({"alg": "none"}, {"sub": "1"})[:-len("AAAA")]
+        self.assertTrue(tok.endswith("."))
+        for blob in ("Authorization: Bearer " + tok + "\r\n",
+                     "Your token is " + tok + "."):
+            self.assertEqual(js.extract_tokens(blob), [tok])
+        header, payload, _ = js.parse_jwt(tok)
+        self.assertIn("alg=none", notes(js.assess(header, payload)))
+
+    def test_two_segment_value_is_not_extracted(self):
+        # Without the final dot there is no signature segment at all.
+        tok = make_token({"alg": "none"}, {"sub": "1"})[:-len(".AAAA")]
+        self.assertEqual(js.extract_tokens(tok + " next"), [])
+
     def test_jwt_as_suffix_of_longer_dotted_value_is_not_found(self):
         # eyJ starting mid dotted-run (preceded by a dot) is not a token start.
         tok = make_token({"alg": "none"}, {"sub": "1"})
