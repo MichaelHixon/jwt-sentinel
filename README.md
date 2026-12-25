@@ -71,7 +71,7 @@ These are all the warning signs it looks for. The names in code style are fields
 - **Expiry depends on your computer's clock.** The `nbf` (not before) and `iat` (issued at) times aren't checked.
 - **It finds only standard, readable tokens.** That means three parts joined by dots, starting with `eyJ`. Encrypted tokens (JWE) and tokens split across fields are missed.
 - **Some algorithms get no note.** `PS256` and `EdDSA`, for example, have no algorithm finding. The other checks still run.
-- **The helpers use one token.** They take the first token in the request, or in the first request if you selected several, and replace only its first appearance. They don't read responses.
+- **The helpers use one token.** They take the first token in the request, or in the first request if you selected several, and replace only that one. They don't read responses.
 - **Repeats are merged only when identical.** When Burp compares two issues, matching details count as a duplicate.
 
 Issues contain the full token, which may still work as a login. Take care when sharing a report.

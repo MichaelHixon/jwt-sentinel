@@ -336,7 +336,8 @@ class TokensInTraffic(unittest.TestCase):
         for tok in (self.signed, self.unsigned):
             for before, after in (("auth=Bearer%20", "&x=1"), ("c=%22", "%22"),
                                   ("u=t%3D", ""), ("{\"m\":\"a\\n", "\"}"),
-                                  ("\\u0022", "\\u0022")):
+                                  ("\\u0022", "\\u0022"), ("\\x22", "\\x22"),
+                                  ("next=%2Fcb%3Ft%253D", "%2526x")):
                 self.assertEqual(js.extract_tokens(before + tok + after), [tok])
 
     def test_token_at_end_of_body_does_not_absorb_the_response(self):

@@ -39,10 +39,11 @@ from java.util import ArrayList
 # it closes an unsigned header.payload. token, and lets parse_jwt reject anything
 # that is not exactly three segments, so a 4-segment value like a.b.c.d is
 # dropped while a JWT ending a sentence is not.
-# A percent-escape (%20, %22) or a JSON escape (\n, \u0022) also ends whatever came
-# before it, although its last character looks like part of a run.
-JWT_RE = re.compile(r'(?:(?<![A-Za-z0-9_.\-])|(?<=%[0-9A-Fa-f]{2})'
-                    r'|(?<=\\[bfnrt])|(?<=\\u[0-9A-Fa-f]{4}))'
+# A percent-escape (%20, or %2520 when encoded twice) or a string escape (\n,
+# \x22, \u0022) also ends whatever came before it, although its last character
+# looks like part of a run.
+JWT_RE = re.compile(r'(?:(?<![A-Za-z0-9_.\-])|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2})'
+                    r'|(?<=\\[bfnrt])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4}))'
                     r'eyJ[A-Za-z0-9_.\-]+')
 WEAK_ALGS = ("none",)
 
